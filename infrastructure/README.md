@@ -1,0 +1,50 @@
+# Deployment
+
+Use Terraform 1.12.2 and gcloud. Commands below assume Bash in the repository root.
+Select a dedicated billed project and an identity allowed to administer project resources and create budgets.
+Never save a service account key in either repository.
+
+```bash
+export TF_VAR_project=petrocast-hms
+export TF_VAR_billing_account=$(gcloud billing projects describe "$TF_VAR_project" --format='value(billingAccountName)' | cut -d/ -f2)
+gcloud auth application-default login
+gcloud services enable serviceusage.googleapis.com cloudbilling.googleapis.com billingbudgets.googleapis.com storage.googleapis.com cloudresourcemanager.googleapis.com --project="$TF_VAR_project"
+gcloud beta services identity create --service=workflows.googleapis.com --project="$TF_VAR_project"
+export bucket="$TF_VAR_project-tfstate"
+cd infrastructure/terraform
+```
+
+For an existing installation, initialize both backends below. Only for a brand new project,
+first run the bootstrap with a local backend by temporarily moving bootstrap/remote.tf out
+of that directory. Run terraform init, plan and apply inside bootstrap, restore remote.tf,
+then add -migrate-state to the first init below.
+
+```bash
+terraform -chdir=bootstrap init -backend-config="bucket=$bucket" -backend-config=prefix=bootstrap
+terraform -chdir=stack init -backend-config="bucket=$bucket" -backend-config=prefix=dev
+```
+
+For the first stack apply only, set TF_VAR_image to an empty string to provision data resources
+and the registry before building an image. On an existing deployment that would remove the job and workflow.
+The federated publisher trusts the numeric repository and owner IDs and main push events.
+Change both IDs and the workflow configuration if deploying a fork.
+For normal updates choose a reviewed commit that passed CI and was published.
+
+```bash
+export TF_VAR_image="us-central1-docker.pkg.dev/$TF_VAR_project/petrocast/medallion:$(git rev-parse HEAD)"
+gcloud artifacts docker images describe "$TF_VAR_image" --project="$TF_VAR_project"
+terraform -chdir=stack plan -out=release.tfplan
+terraform -chdir=stack apply release.tfplan
+```
+
+Rollback by deploying the prior image reference. A model consumer can independently pin
+a previous immutable snapshot manifest. The bootstrap bucket has versioning and public
+access prevention. Keep state restricted. The runtime can append Bronze objects and
+manage published exports. The workflow can invoke only the data job. CI publishes
+images without deployment privileges.
+
+The project budget tracks usage before credits. Thresholds are 25, 50, 75, 90 and 100 percent
+of USD 15 per month. Notifications go to the billing account's default recipients. This is
+not a hard cap. No schedule is enabled. Derived BigQuery tables expire after 30 days.
+Raw partitions, Bronze originals, exported Parquet and images persist and incur storage costs.
+Review them before retiring the project. Do not delete shared billing accounts.

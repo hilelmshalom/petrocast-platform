@@ -1,0 +1,46 @@
+name: Verify and package Medallion
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+      - run: |
+          terraform fmt -check -recursive infrastructure
+          for dir in infrastructure/terraform/*/; do
+            terraform -chdir="$dir" init -backend=false -lockfile=readonly
+            terraform -chdir="$dir" validate
+          done
+  publish:
+    if: github.event_name == 'push' && github.repository == 'hilelmshalom/petrocast-platform'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/335806135818/locations/global/workloadIdentityPools/github-actions/providers/platform
+          service_account: petrocast-publisher@petrocast-hms.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: |
+          gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+          image="us-central1-docker.pkg.dev/petrocast-hms/petrocast/medallion:$GITHUB_SHA"
+          docker build --build-arg REVISION="$GITHUB_SHA" -t "$image" .
+          docker push "$image"

@@ -1,0 +1,59 @@
+variable "image" {
+  type        = string
+  description = "Explicit image tag or digest. Pass an empty string only for initial infrastructure setup."
+}
+resource "google_cloud_run_v2_job" "medallion" {
+  count               = var.image == "" ? 0 : 1
+  name                = "medallion"
+  location            = "us-central1"
+  deletion_protection = false
+  template {
+    template {
+      service_account = google_service_account.role["pipeline"].email
+      timeout         = "1800s"
+      max_retries     = 0
+      containers {
+        image = var.image
+        args  = ["--project", var.project]
+        resources {
+          limits = {
+            cpu    = "2"
+            memory = "4Gi"
+          }
+        }
+      }
+    }
+  }
+  depends_on = [google_project_service.api]
+}
+resource "google_cloud_run_v2_job_iam_member" "invoke" {
+  count    = var.image == "" ? 0 : 1
+  name     = google_cloud_run_v2_job.medallion[0].name
+  location = "us-central1"
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.role["workflow"].email}"
+}
+resource "google_workflows_workflow" "refresh" {
+  count               = var.image == "" ? 0 : 1
+  name                = "refresh-medallion"
+  region              = "us-central1"
+  deletion_protection = false
+  service_account     = google_service_account.role["workflow"].id
+  source_contents     = <<-YAML
+    main:
+      steps:
+        - refresh:
+            call: googleapis.run.v1.namespaces.jobs.run
+            args:
+              name: namespaces/${var.project}/jobs/${google_cloud_run_v2_job.medallion[0].name}
+              location: us-central1
+              connector_params:
+                timeout: 2100
+            result: execution
+        - published:
+            return:
+              execution: $${execution.metadata.name}
+              pointer: gs://${google_storage_bucket.lake["features"].name}/latest.json
+  YAML
+  depends_on          = [google_cloud_run_v2_job_iam_member.invoke]
+}
