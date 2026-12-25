@@ -14,13 +14,10 @@ TITLES = {
     "listado_pozos": "Listado de pozos cargados por empresas operadoras",
     "produccion_no_convencional": "Producción de Pozos de Gas y Petróleo No Convencional",
 }
-COMMON = "idpozo sigla profundidad coordenadax coordenaday cuenca".split()
+COMMON = ["idpozo", "sigla", "profundidad", "coordenadax", "coordenaday", "cuenca"]
 COLUMNS = {
     "listado_pozos": COMMON + ["formprod"],
-    "produccion_no_convencional": COMMON + (
-        "anio mes prod_pet prod_gas prod_agua tef tipoestado formacion "
-        "idempresa empresa idareapermisoconcesion areapermisoconcesion provincia"
-    ).split(),
+    "produccion_no_convencional": COMMON + ["anio", "mes", "prod_pet", "prod_gas", "prod_agua", "tef", "tipoestado", "formacion", "idempresa", "empresa", "idareapermisoconcesion", "areapermisoconcesion", "provincia"],
 }
 
 
@@ -39,7 +36,8 @@ def download(name, path):
             for chunk in response.iter_content(1024 * 1024):
                 out.write(chunk)
         tmp.replace(path)
-    return url
+    return {"url": url, "source_modified_at": response.headers.get("Last-Modified"),
+                "etag": response.headers.get("ETag")}
 
 
 def digest(path):

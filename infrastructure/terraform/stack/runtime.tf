@@ -14,7 +14,11 @@ resource "google_cloud_run_v2_job" "medallion" {
       max_retries     = 0
       containers {
         image = var.image
-        args  = ["--project", var.project]
+        env {
+          name  = "PIPELINE_IMAGE"
+          value = var.image
+        }
+        args = ["--project", var.project]
         resources {
           limits = {
             cpu    = "2"
@@ -30,7 +34,7 @@ resource "google_cloud_run_v2_job_iam_member" "invoke" {
   count    = var.image == "" ? 0 : 1
   name     = google_cloud_run_v2_job.medallion[0].name
   location = "us-central1"
-  role     = "roles/run.invoker"
+  role     = "roles/run.jobsExecutorWithOverrides"
   member   = "serviceAccount:${google_service_account.role["workflow"].email}"
 }
 resource "google_workflows_workflow" "refresh" {
@@ -41,12 +45,19 @@ resource "google_workflows_workflow" "refresh" {
   service_account     = google_service_account.role["workflow"].id
   source_contents     = <<-YAML
     main:
+      params: [input]
       steps:
         - refresh:
             call: googleapis.run.v1.namespaces.jobs.run
             args:
               name: namespaces/${var.project}/jobs/${google_cloud_run_v2_job.medallion[0].name}
               location: us-central1
+              body:
+                overrides:
+                  containerOverrides:
+                    - env:
+                        - name: OBSERVATION_ID
+                          value: $${default(map.get(default(input, {}), "observation_id"), "")}
               connector_params:
                 timeout: 2100
             result: execution

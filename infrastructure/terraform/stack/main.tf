@@ -52,7 +52,7 @@ resource "google_storage_bucket" "lake" {
 resource "google_storage_bucket_iam_member" "runtime" {
   for_each = google_storage_bucket.lake
   bucket   = each.value.name
-  role     = each.key == "bronze" ? "roles/storage.objectCreator" : "roles/storage.objectUser"
+  role     = "roles/storage.objectCreator"
   member   = "serviceAccount:${google_service_account.role["pipeline"].email}"
 }
 resource "google_storage_bucket_iam_member" "read" {
@@ -89,4 +89,20 @@ resource "google_artifact_registry_repository_iam_member" "push" {
   location   = "us-central1"
   role       = "roles/artifactregistry.writer"
   member     = "serviceAccount:${google_service_account.role["publisher"].email}"
+}
+
+resource "google_storage_bucket_iam_member" "feature_reader" {
+  bucket = google_storage_bucket.lake["features"].name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.role["pipeline"].email}"
+}
+
+resource "google_storage_bucket_iam_member" "publish" {
+  bucket = google_storage_bucket.lake["features"].name
+  role   = "roles/storage.objectUser"
+  member = "serviceAccount:${google_service_account.role["pipeline"].email}"
+  condition {
+    title      = "MutablePointerAndExportScratch"
+    expression = "resource.name == 'projects/_/buckets/${var.project}-features/objects/latest.json' || resource.name.startsWith('projects/_/buckets/${var.project}-features/objects/staging/')"
+  }
 }
