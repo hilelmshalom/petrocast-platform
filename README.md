@@ -3,7 +3,7 @@
 A Google Cloud data platform for forecasting oil production in Argentina.
 The first release prepares monthly unconventional production for [PetroCast Research](https://github.com/hilelmshalom/petrocast-research).
 
-[Data contract](contracts/README.md) · [Project credits](ACKNOWLEDGEMENTS.md)
+[Roadmap and ADRs](docs/roadmap.md) · [Data contract](contracts/README.md) · [Project credits](ACKNOWLEDGEMENTS.md)
 
 ## Run offline
 
@@ -24,8 +24,8 @@ The research example accepts the directory containing the manifest and Parquet f
 
 ## Data flow
 
-1. A manual Workflow runs one Cloud Run Job. The job downloads both CSV files and stores the original bytes in a private Bronze bucket. The first file for each UTC day wins. Reruns reuse its object generation and verify the digest.
-2. A streaming parser strips embedded carriage returns in the parsing copy, rejects schema drift in required fields and writes Parquet. BigQuery load jobs atomically replace one Raw date partition per source.
+1. A manual Workflow runs one Cloud Run Job. Direct downloads and workstation staging use the same capture path. Private Bronze stores every distinct file by SHA-256. Each observation pins both generations. A failed capture can leave individual receipts without a complete observation.
+2. The parser normalizes embedded carriage returns in its parsing copy and validates required fields. Builds with unchanged inputs, code, contract and dependencies reuse the last publication. Each changed build loads separate Raw tables expiring after 30 days. Legacy partitions remain intact.
 3. dbt creates isolated tables with a date and run suffix. Silver normalizes types and units. Audit checks key uniqueness, completeness, physical ranges and reference coverage. Duplicate keys block publication instead of silently picking a winner. Gold models represent wells, areas, companies, months and monthly production. Geospatial uses valid Argentina coordinates. Features keeps short histories and months with zero operating days.
 4. A failed build leaves the last published snapshot intact. Only a complete export advances the generation-guarded pointer. Concurrent attempts to update the same generation cannot both succeed. A failed run can leave intermediate partitions or unpublished files. Use the manifest for consumption.
 5. Review the run-specific audit.quality_results and audit.quality_flags tables before training. Inventory mismatches, negative volumes, invalid operating days and coordinates are warnings. Some coordinates and depths fall back to the inventory at extraction time.
@@ -36,7 +36,7 @@ See the [Terraform runbook](infrastructure/README.md). CI tests the offline grap
 
 ```bash
 gcloud workflows run refresh-medallion --location=us-central1 --project=petrocast-hms
-gcloud storage cat gs://petrocast-hms-features/latest.json
+gcloud storage cat gs://petrocast-hms-features/latest.json --project=petrocast-hms
 ```
 
 Read the referenced manifest once and fetch only its listed files with a read-only identity.
@@ -49,15 +49,13 @@ The initial release ends at dataset publication. Training, the forecast API and 
 
 ### Portal connectivity
 
-The public energy catalog can time out from a cloud region. Before a refresh, an operator
-with object creation and read access can stage today's files from a connected workstation.
-The helper downloads from the same catalog, validates CSV structure and row counts,
-and uses create-only uploads. Repeated staging on the same UTC day skips existing files.
+Use workstation staging when the portal times out from Cloud Run. The helper uses Application Default Credentials with read and create access to Bronze. Deploy the new job and Workflow together before using this interface. Check the active project before making requests.
 
 ```bash
-python -m data.stage --project petrocast-hms
-gcloud workflows run refresh-medallion --location=us-central1 --project=petrocast-hms
+gcloud config get-value project
+observation=$(python -m data.stage --project petrocast-hms) &&
+gcloud workflows run refresh-medallion --location=us-central1 --project=petrocast-hms \
+  --data="{\"observation_id\":\"$observation\"}"
 ```
 
-The job verifies each staged SHA-256 and reuses the immutable object. A new extraction
-date needs fresh files. The local helper requires gcloud on PATH.
+Reuse the ID to retry a failed build. Omitting it requests a fresh download. Inspect `runs/<run>/result.json` in Features for publication, unchanged inputs or failure. A started run without a result needs reconciliation against the current pointer and its previous runs. Never select a snapshot by listing export directories.
