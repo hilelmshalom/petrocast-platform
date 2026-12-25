@@ -1,0 +1,10 @@
+.git
+work/
+infrastructure/
+.github/
+/tests/
+**/__pycache__/
+data/dbt/target/
+data/dbt/logs/
+data/dbt/.user.yml
+.env*

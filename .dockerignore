@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!contracts/
+!data/
+**/__pycache__
+**/logs
+**/target
+**/.user.yml

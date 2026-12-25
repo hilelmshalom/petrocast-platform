@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "key": ["idpozo", "fecha_periodo"],
+  "fields": {
+    "idpozo": "int64",
+    "fecha_periodo": "date32",
+    "prod_pet": "float64",
+    "prod_gas_m3": "float64",
+    "prod_agua": "float64",
+    "tef": "float64",
+    "tasa_diaria_pet": "float64",
+    "tipoestado": "string",
+    "latitud": "float64",
+    "longitud": "float64",
+    "profundidad": "float64",
+    "formacion": "string",
+    "cuenca": "string",
+    "fecha_extraccion": "date32"
+  },
+  "required": ["idpozo", "fecha_periodo", "prod_pet", "prod_gas_m3", "prod_agua", "tef", "fecha_extraccion"]
+}

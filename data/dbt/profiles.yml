@@ -1,0 +1,17 @@
+petrocast:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('WAREHOUSE_PATH', 'work/local.duckdb') }}"
+      threads: 2
+    cloud:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('PROJECT_ID', 'petrocast-hms') }}"
+      dataset: silver
+      location: us-central1
+      threads: 2
+      maximum_bytes_billed: 1073741824
+      job_execution_timeout_seconds: 300
+      priority: interactive

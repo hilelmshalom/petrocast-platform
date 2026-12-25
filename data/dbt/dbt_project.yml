@@ -1,0 +1,6 @@
+name: petrocast
+version: 1.0.0
+profile: petrocast
+models:
+  petrocast:
+    +materialized: table

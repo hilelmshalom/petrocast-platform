@@ -1,0 +1,18 @@
+version: 2
+sources:
+  - name: raw
+    schema: raw
+    tables:
+      - name: listado_pozos
+      - name: produccion_no_convencional
+models:
+  - name: dim_pozo
+    columns:
+      - name: idpozo
+        data_tests: [unique, not_null]
+  - name: well_month
+    columns:
+      - name: fecha_periodo
+        data_tests: [not_null]
+      - name: idpozo
+        data_tests: [not_null]
