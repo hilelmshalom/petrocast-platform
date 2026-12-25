@@ -40,7 +40,7 @@ terraform -chdir=stack apply release.tfplan
 Rollback by deploying the prior image reference. A model consumer can independently pin
 a previous immutable snapshot manifest. The bootstrap bucket has versioning and public
 access prevention. Keep state restricted. The runtime can append Bronze objects and
-manage published exports. The workflow can invoke only the data job. CI publishes
+manage published exports. The workflow can invoke only the data job and read execution status in the project. CI publishes
 images without deployment privileges.
 
 The project budget tracks usage before credits. Thresholds are 25, 50, 75, 90 and 100 percent

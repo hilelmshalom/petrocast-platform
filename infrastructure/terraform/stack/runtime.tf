@@ -55,5 +55,18 @@ resource "google_workflows_workflow" "refresh" {
               execution: $${execution.metadata.name}
               pointer: gs://${google_storage_bucket.lake["features"].name}/latest.json
   YAML
-  depends_on          = [google_cloud_run_v2_job_iam_member.invoke]
+  depends_on          = [google_cloud_run_v2_job_iam_member.invoke, google_project_iam_member.poll]
+}
+
+# The Workflows connector polls the execution after invoking the job.
+resource "google_project_iam_custom_role" "poll" {
+  role_id     = "petrocastExecutionPoller"
+  title       = "Read job execution status"
+  permissions = ["run.executions.get"]
+  depends_on  = [google_project_service.api]
+}
+resource "google_project_iam_member" "poll" {
+  project = var.project
+  role    = google_project_iam_custom_role.poll.name
+  member  = "serviceAccount:${google_service_account.role["workflow"].email}"
 }

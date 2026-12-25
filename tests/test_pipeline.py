@@ -52,3 +52,12 @@ def test_rerun_and_failed_publication(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         run_pipeline(work, tmp_path)
     assert (work / "latest.json").read_text() == pointer
+
+
+def test_stage_skips_existing_objects(monkeypatch):
+    from data import stage
+    run = Mock(return_value=subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(stage.subprocess, "run", run)
+    stage.stage("demo")
+    assert run.call_count == 2
+    assert all("describe" in call.args[0] for call in run.call_args_list)

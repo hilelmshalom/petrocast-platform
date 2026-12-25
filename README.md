@@ -46,3 +46,18 @@ The job prints elapsed seconds, source rows, billed query bytes reported by dbt 
 and a USD estimate at $6.25/TiB before allowances. This excludes compute, storage, networking,
 metadata operations and any jobs without adapter statistics. Check Cloud Billing for actual charges.
 The initial release ends at dataset publication. Training, the forecast API and the website are separate milestones.
+
+### Portal connectivity
+
+The public energy catalog can time out from a cloud region. Before a refresh, an operator
+with object creation and read access can stage today's files from a connected workstation.
+The helper downloads from the same catalog, validates CSV structure and row counts,
+and uses create-only uploads. Repeated staging on the same UTC day skips existing files.
+
+```bash
+python -m data.stage --project petrocast-hms
+gcloud workflows run refresh-medallion --location=us-central1 --project=petrocast-hms
+```
+
+The job verifies each staged SHA-256 and reuses the immutable object. A new extraction
+date needs fresh files. The local helper requires gcloud on PATH.
