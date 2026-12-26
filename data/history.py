@@ -65,12 +65,12 @@ def archive(root, bucket, name, path, sha):
     return {"object": key}
 
 
-def capture(work, bucket, source_dir, observation, day):
+def capture(work, bucket, source_dir, observation, day, *, fetch=download):
     root = work / "bronze"
     sources = {}
     for name in COLUMNS:
         raw = (source_dir or work) / (name + ".csv")
-        metadata = {"url": None, "source_modified_at": None} if source_dir else download(name, raw)
+        metadata = {"url": None, "source_modified_at": None} if source_dir else fetch(name, raw)
         observed = now()
         sha = digest(raw)
         ref = archive(root, bucket, name, raw, sha)

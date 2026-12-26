@@ -16,7 +16,7 @@ import requests
 from google.cloud import storage
 
 from data.history import capture, now, record
-from data.source import CATALOG
+from data.source import CATALOG, download
 
 
 def check_connection():
@@ -31,10 +31,17 @@ def check_connection():
             print(f"TLS {tls.version()} after {monotonic() - start:.2f}s")
 
 
-def stage(project):
+def stage(project, *, lab=False):
     start = monotonic()
+    fetch = download
     bucket = None
-    if project:
+    if lab:
+        from data import lab as lab_source
+
+        fetch = lab_source.fetch
+        if project:
+            bucket = lab_source.bronze_bucket(project)
+    elif project:
         bucket = storage.Client(project=project).bucket(project + "-bronze")
     else:
         try:
@@ -46,7 +53,7 @@ def stage(project):
     observation = day.strftime("%Y%m%d") + "_" + uuid4().hex[:12]
     try:
         with TemporaryDirectory() as temp:
-            result = capture(Path(temp), bucket, None, observation, day)
+            result = capture(Path(temp), bucket, None, observation, day, fetch=fetch)
             if not project:
                 for name, source in result["sources"].items():
                     source["bytes"] = (Path(temp) / f"{name}.csv").stat().st_size
@@ -67,4 +74,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--project", help="Upload to the project's Bronze bucket")
     mode.add_argument("--dry-run", action="store_true", help="Validate both CSVs without cloud credentials or uploads")
-    stage(parser.parse_args().project)
+    if Path(__file__).with_name("lab.py").is_file():
+        parser.add_argument("--lab", action="store_true", help="Fetch via supervised SSH to lab-s004-2 from WSL")
+    parser.set_defaults(lab=False)
+    args = parser.parse_args()
+    stage(args.project, lab=args.lab)

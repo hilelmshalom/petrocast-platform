@@ -139,6 +139,22 @@ def test_stage_writes_a_complete_observation(monkeypatch):
     assert observation.startswith(day.strftime("%Y%m%d_"))
 
 
+def test_lab_rejects_truncated_transfer_before_archiving(tmp_path, monkeypatch):
+    from datetime import date
+
+    from data import lab
+    from data.history import capture
+
+    def truncated_response(command, *, stdin, stdout, check):
+        stdout.write(json.dumps({"sha256": "0" * 64}).encode() + b"\npartial")
+
+    monkeypatch.setattr(lab.subprocess, "run", truncated_response)
+    bucket = Mock()
+    with pytest.raises(ValueError, match="transfer digest mismatch"):
+        capture(tmp_path, bucket, None, "partial", date.today(), fetch=lab.fetch)
+    bucket.blob.assert_not_called()
+
+
 def test_restore_pins_each_generation_and_rejects_corruption(tmp_path):
     from datetime import date
 

@@ -47,7 +47,40 @@ and a USD estimate at $6.25/TiB before allowances. This excludes compute, storag
 metadata operations and any jobs without adapter statistics. Check Cloud Billing for actual charges.
 The initial release ends at dataset publication. Training, the forecast API and the website are separate milestones.
 
-### Portal connectivity
+### Weekly lab ingestion
+
+An operator starts the capture **Saturdays at 10:00 Argentina time** (`America/Argentina/Buenos_Aires`, 13:00 UTC). The [monthly source](docs/decisions/001-history.md#weekly-capture--2026-12-26) can revise past months. Download both CSVs once per session, even when the catalog looks unchanged.
+
+Use the lab for authorized academic work. From the repository root in WSL, connect to the university VPN, keep one SSH slot free and stay present until the command exits. The tested alias `lab-s004-2` must reach `labo-s004-06` with the [pinned ingestion image](data/lab.py) already loaded. Docker uses one CPU, 2 GiB of memory and a private temporary directory under the node's local `~/scratch`. The workstation checks the transferred hashes, validates the CSVs and handles all cloud access.
+
+Choose one command per session. For a rehearsal with temporary files only, run
+
+```bash
+.venv/bin/python -m data.stage --lab --dry-run
+```
+
+For the weekly Bronze capture, check the active WSL `gcloud` account. The lab mode uses its short-lived access token in WSL memory. It needs read and create access to `petrocast-hms-bronze`. Keep all Google credentials off the shared nodes.
+
+```bash
+gcloud auth list --filter=status:ACTIVE
+.venv/bin/python -m data.stage --lab --project petrocast-hms
+```
+
+Save the printed observation ID. Verify the two sources, row counts, SHA-256 hashes and pinned generations in the receipt. Replace the placeholder with that ID.
+
+```bash
+observation='<observation_id>'
+gcloud storage cat "gs://petrocast-hms-bronze/observations/$observation.json"
+```
+
+If the transfer fails, inspect the error and check the lab session before retrying manually. If the final response was lost, check Bronze for a complete receipt first. A missed Saturday can be recovered in the next supervised window using the actual capture time. Keep the receipt for a separate manual build once the [observation-aware job and Workflow](infrastructure/README.md) are deployed.
+
+```bash
+gcloud workflows run refresh-medallion --location=us-central1 --project=petrocast-hms \
+  --data="{\"observation_id\":\"$observation\"}"
+```
+
+### Direct workstation fallback
 
 Use workstation staging when the portal times out from Cloud Run. The helper uses Application Default Credentials with read and create access to Bronze. Deploy the new job and Workflow together before using this interface. Check the active project before making requests.
 
