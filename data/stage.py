@@ -1,30 +1,27 @@
-"""Stage today's Bronze from a host with access to the government portal."""
+"""Capture a complete Bronze observation from a connected workstation."""
+
 import argparse
-import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
-from data.source import COLUMNS, digest, download, prepare
+from google.cloud import storage
+
+from data.history import capture, now, record
 
 
 def stage(project):
-    day = datetime.now(timezone.utc).date()
-    with TemporaryDirectory() as temp:
-        for name in COLUMNS:
-            uri = f"gs://{project}-bronze/{name}/fecha_extraccion={day}/source.csv"
-            probe = subprocess.run(["gcloud", "storage", "objects", "describe", uri,
-                                    "--format=value(generation)"], capture_output=True)
-            if probe.returncode == 0:
-                print("Already staged", uri)
-                continue
-            path = Path(temp, name + ".csv")
-            url = download(name, path)
-            count = prepare(name, path, path.with_suffix(".parquet"), day)
-            print(name, count, flush=True)
-            subprocess.run(["gcloud", "storage", "cp", "--if-generation-match=0",
-                            f"--custom-metadata=source={url},sha256={digest(path)}",
-                            str(path), uri], check=True)
+    bucket = storage.Client(project=project).bucket(project + "-bronze")
+    day = datetime.now(UTC).date()
+    observation = day.strftime("%Y%m%d") + "_" + uuid4().hex[:12]
+    try:
+        with TemporaryDirectory() as temp:
+            capture(Path(temp), bucket, None, observation, day)
+    except Exception as exc:
+        record(None, bucket, f"failures/{observation}.json", {"at": now(), "error": type(exc).__name__})
+        raise
+    print(observation)
 
 
 if __name__ == "__main__":

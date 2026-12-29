@@ -4,7 +4,9 @@ sources:
     schema: raw
     tables:
       - name: listado_pozos
+        identifier: "{{ 'listado_pozos_' ~ var('run_key') if target.name == 'cloud' else 'listado_pozos' }}"
       - name: produccion_no_convencional
+        identifier: "{{ 'produccion_no_convencional_' ~ var('run_key') if target.name == 'cloud' else 'produccion_no_convencional' }}"
 models:
   - name: dim_pozo
     columns:

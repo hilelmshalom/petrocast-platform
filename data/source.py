@@ -14,21 +14,29 @@ TITLES = {
     "listado_pozos": "Listado de pozos cargados por empresas operadoras",
     "produccion_no_convencional": "Producción de Pozos de Gas y Petróleo No Convencional",
 }
-COMMON = "idpozo sigla profundidad coordenadax coordenaday cuenca".split()
+COMMON = ["idpozo", "sigla", "profundidad", "coordenadax", "coordenaday", "cuenca"]
 COLUMNS = {
     "listado_pozos": COMMON + ["formprod"],
-    "produccion_no_convencional": COMMON + (
-        "anio mes prod_pet prod_gas prod_agua tef tipoestado formacion "
-        "idempresa empresa idareapermisoconcesion areapermisoconcesion provincia"
-    ).split(),
+    "produccion_no_convencional": COMMON + ["anio", "mes", "prod_pet", "prod_gas", "prod_agua", "tef", "tipoestado", "formacion", "idempresa", "empresa", "idareapermisoconcesion", "areapermisoconcesion", "provincia"],
 }
 
 
 def download(name, path):
-    result = requests.get(CATALOG, timeout=60)
+    result = requests.get(CATALOG, timeout=60, allow_redirects=False)
     result.raise_for_status()
-    url, = [r["url"] for r in result.json()["result"]["resources"]
-            if r["name"].strip().casefold() == TITLES[name].casefold()]
+    if result.status_code != 200:
+        raise ValueError(f"Catalog returned {result.status_code}")
+    title = TITLES[name]
+    matches = [
+        resource
+        for resource in result.json()["result"]["resources"]
+        if resource["name"].strip().casefold() == title.casefold()
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"Expected one catalog resource for {title!r}, found {len(matches)}"
+        )
+    url = matches[0]["url"]
     if urlparse(url).netloc != urlparse(BASE).netloc or not url.startswith("https://"):
         raise ValueError("Unexpected source host")
     with requests.get(url, stream=True, timeout=180, allow_redirects=False) as response:
@@ -39,7 +47,11 @@ def download(name, path):
             for chunk in response.iter_content(1024 * 1024):
                 out.write(chunk)
         tmp.replace(path)
-    return url
+    return {
+        "url": url,
+        "source_modified_at": response.headers.get("Last-Modified"),
+        "etag": response.headers.get("ETag"),
+    }
 
 
 def digest(path):

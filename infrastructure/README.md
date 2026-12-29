@@ -40,11 +40,18 @@ terraform -chdir=stack apply release.tfplan
 Rollback by deploying the prior image reference. A model consumer can independently pin
 a previous immutable snapshot manifest. The bootstrap bucket has versioning and public
 access prevention. Keep state restricted. The runtime can append Bronze objects and
-manage published exports. The workflow can invoke only the data job and read execution status in the project. CI publishes
+create immutable exports, update latest.json and clean export scratch. The workflow can invoke the data job with overrides and read execution status in the project. CI publishes
 images without deployment privileges.
 
 The project budget tracks usage before credits. Thresholds are 25, 50, 75, 90 and 100 percent
 of USD 15 per month. Notifications go to the billing account's default recipients. This is
 not a hard cap. No schedule is enabled. Derived BigQuery tables expire after 30 days.
-Raw partitions, Bronze originals, exported Parquet and images persist and incur storage costs.
+Legacy Raw partitions, Bronze originals, exported Parquet and images persist and incur storage costs.
 Review them before retiring the project. Do not delete shared billing accounts.
+
+
+### Source history rollout
+
+Verify the active project and both remote backends. Review the plan for job, Workflow and IAM updates. Deploy with refreshes paused and a pinned image digest. No bucket or dataset replacement is expected. The new build creates expiring Raw tables with per-run suffixes. The original partitioned tables remain available. Only the staging prefix and latest.json allow runtime overwrites or deletes.
+
+Smoke-test a staged observation twice. Verify a first publication followed by unchanged status and an unchanged pointer generation. Verify the pinned source generations and shard checksums. To roll back, restore the previous job, Workflow and IAM definitions together and retain all published objects. Older staging commands require the previous CLI.
