@@ -1,9 +1,10 @@
 # PetroCast Platform
 
-A Google Cloud data platform for forecasting oil production in Argentina.
+PetroCast is a Google Cloud data platform for Argentina's upstream oil and gas sector.
 The first release prepares monthly unconventional production for [PetroCast Research](https://github.com/hilelmshalom/petrocast-research).
+The roadmap expands coverage to conventional production, well operations, prices and regional reserves.
 
-[Roadmap and ADRs](docs/roadmap.md) · [Data contract](contracts/README.md) · [Project credits](ACKNOWLEDGEMENTS.md)
+[Roadmap and ADRs](docs/roadmap.md) · [Public data ingestion plan](docs/ingestion.md) · [Data contract](contracts/README.md) · [Project credits](ACKNOWLEDGEMENTS.md)
 
 ## Run offline
 
