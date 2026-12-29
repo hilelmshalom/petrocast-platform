@@ -47,6 +47,14 @@ resource "google_workflows_workflow" "refresh" {
     main:
       params: [input]
       steps:
+        - initialize:
+            assign:
+              - observation_id: ""
+        - read_input:
+            switch:
+              - condition: $${input != null}
+                assign:
+                  - observation_id: $${default(map.get(input, "observation_id"), "")}
         - refresh:
             call: googleapis.run.v1.namespaces.jobs.run
             args:
@@ -57,7 +65,7 @@ resource "google_workflows_workflow" "refresh" {
                   containerOverrides:
                     - env:
                         - name: OBSERVATION_ID
-                          value: $${default(map.get(default(input, {}), "observation_id"), "")}
+                          value: $${observation_id}
               connector_params:
                 timeout: 2100
             result: execution
