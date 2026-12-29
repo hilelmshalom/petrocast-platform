@@ -6,6 +6,7 @@ Never save a service account key in either repository.
 
 ```bash
 export TF_VAR_project=petrocast-hms
+export TF_VAR_lab_operator=$(gcloud config get-value account)
 export TF_VAR_billing_account=$(gcloud billing projects describe "$TF_VAR_project" --format='value(billingAccountName)' | cut -d/ -f2)
 gcloud auth application-default login
 gcloud services enable serviceusage.googleapis.com cloudbilling.googleapis.com billingbudgets.googleapis.com storage.googleapis.com cloudresourcemanager.googleapis.com --project="$TF_VAR_project"
@@ -13,6 +14,9 @@ gcloud beta services identity create --service=workflows.googleapis.com --projec
 export bucket="$TF_VAR_project-tfstate"
 cd infrastructure/terraform
 ```
+
+Keep `TF_VAR_lab_operator` set to the designated operator's email across deployments.
+Changing it transfers token issuance authority for both lab accounts.
 
 For an existing installation, initialize both backends below. Only for a brand new project,
 first run the bootstrap with a local backend by temporarily moving bootstrap/remote.tf out
@@ -55,3 +59,23 @@ Review them before retiring the project. Do not delete shared billing accounts.
 Verify the active project and both remote backends. Review the plan for job, Workflow and IAM updates. Deploy with refreshes paused and a pinned image digest. No bucket or dataset replacement is expected. The new build creates expiring Raw tables with per-run suffixes. The original partitioned tables remain available. Only the staging prefix and latest.json allow runtime overwrites or deletes.
 
 Smoke-test a staged observation twice. Verify a first publication followed by unchanged status and an unchanged pointer generation. Verify the pinned source generations and shard checksums. To roll back, restore the previous job, Workflow and IAM definitions together and retain all published objects. Older staging commands require the previous CLI.
+
+## Supervised direct transfers
+
+Run from the Platform root on WSL with the university VPN connected and the designated
+operator signed into gcloud. Node 06 uses SSH alias `lab-s004-2` and 14 uses `lab-s004`.
+Each invocation sends a 10-minute service account access token over SSH stdin. The
+node transfers bytes directly with Cloud Storage. Local paths are relative to
+`~/scratch/petrocast` on that node. Both directions require a new destination.
+
+```bash
+python -m data.lab_storage 06 get features latest.json downloads/check-01/latest.json
+python -m data.lab_storage 14 put research experiments/run-01/metrics.json experiments/run-01/metrics.json
+```
+
+Resolve the manifest from one downloaded pointer, pin the listed files and validate
+them with Research. Research can read Features and read/create Research objects.
+Ingestion can read/create Bronze objects. A single object transfer does not publish
+a complete observation. Use the [weekly capture](../README.md#weekly-lab-ingestion)
+for paired source validation, receipts and observation IDs. No service account keys
+or recurring jobs are required.

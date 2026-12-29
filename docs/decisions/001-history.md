@@ -18,7 +18,13 @@ Each cloud run loads independent Raw tables with a 30-day expiry. Keep previous 
 
 ## Consequences
 
-Storage grows with distinct files. Full downloads continue until conditional polling ships. Row-level changes belong to phase 2. Reconstruct from archived bytes and pinned artifacts after warehouse expiry. IAM limits runtime mutations to scratch and the pointer. Administrators retain recovery responsibilities.
+Storage grows with distinct files. Row-level changes belong to phase 2. Reconstruct from archived bytes and pinned artifacts after warehouse expiry. IAM limits runtime mutations to scratch and the pointer. Administrators retain recovery responsibilities.
+
+## Weekly capture · 2026-12-26
+
+The [Energy Secretariat](https://datos.energia.gob.ar/dataset/produccion-de-petroleo-y-gas-por-pozo) and [national catalog](https://datos.gob.ar/dataset/produccion-de-petroleo-y-gas-por-pozo) declare monthly updates (`R/P1M`). Both catalogs link to the same CSVs. Check both files in full every Saturday at 10:00 in `America/Argentina/Buenos_Aires` under operator supervision. This catches revisions that persist until the next capture. Changes between successful checks can go unseen.
+
+For lab transfers the workstation records each observation time after receiving and verifying the bytes. A missed week extends the observation gap. Record the actual recovery time and keep the publication cutoff for forecasts.
 
 ## First verified release
 
