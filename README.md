@@ -80,6 +80,31 @@ gcloud workflows run refresh-medallion --location=us-central1 --project=petrocas
   --data="{\"observation_id\":\"$observation\"}"
 ```
 
+### Independent annual Capítulo IV pilot
+
+Run the 2026 pilot directly from the workstation. It selects the reviewed annual CSV by
+resource ID, checks the filing variant, validates the CSV schema and year, and prints a
+JSON receipt. The weekly lab image and the two-source Workflow stay separate.
+
+Choose one capture mode. The first uses temporary storage. The second keeps a local
+Bronze archive. Both download the same [official annual resource](https://datos.energia.gob.ar/dataset/produccion-de-petroleo-y-gas-por-pozo).
+
+```bash
+.venv/bin/python -m data.annual --dry-run
+.venv/bin/python -m data.annual --local work/bronze
+```
+
+For a cloud capture, use `--project petrocast-hms` in place of `--local work/bronze`
+with workstation Application Default Credentials and Bronze read/create access.
+The command archives original bytes by SHA-256 and records a receipt before validation.
+Only successful captures create `annual/observations/<observation_id>.json`.
+Failures are recorded under `annual/failures/`.
+
+To verify an archived capture, repeat its local or cloud command with
+`--replay <observation_id>`. Replay checks the archived bytes and row count without
+contacting the catalog. Cloud replay pins the object generation. Annual IDs are only
+for this pilot. Silver transformations and cross-source reconciliation are separate steps.
+
 ### Direct workstation fallback
 
 Use workstation staging when the portal times out from Cloud Run. The helper uses Application Default Credentials with read and create access to Bronze. Deploy the new job and Workflow together before using this interface. Check the active project before making requests.
