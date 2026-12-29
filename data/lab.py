@@ -12,7 +12,6 @@ from google.oauth2.credentials import Credentials
 
 from data.source import COLUMNS, digest, download
 
-
 REMOTE = r"""
 set -eu
 test "$(hostname -s)" = labo-s004-06

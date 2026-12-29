@@ -1,6 +1,7 @@
 import csv
 import json
 import subprocess
+from datetime import date
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock
@@ -8,6 +9,7 @@ from unittest.mock import Mock
 import pyarrow.parquet as pq
 import pytest
 
+from data.history import capture, restore
 from data.pipeline import SPEC, publish, run_pipeline
 from data.source import COLUMNS, rows
 
@@ -71,10 +73,6 @@ def test_rerun_and_failed_publication(tmp_path, monkeypatch):
 
 
 def test_intraday_change_preserves_both_versions(tmp_path):
-    from datetime import date
-
-    from data.history import capture
-
     fixture(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
@@ -91,10 +89,6 @@ def test_intraday_change_preserves_both_versions(tmp_path):
 
 
 def test_failed_capture_has_no_complete_receipt(tmp_path):
-    from datetime import date
-
-    from data.history import capture
-
     fixture(tmp_path)
     (tmp_path / "produccion_no_convencional.csv").write_bytes(b"invalid\n")
     with pytest.raises(ValueError):
@@ -140,10 +134,7 @@ def test_stage_writes_a_complete_observation(monkeypatch):
 
 
 def test_lab_rejects_truncated_transfer_before_archiving(tmp_path, monkeypatch):
-    from datetime import date
-
     from data import lab
-    from data.history import capture
 
     def truncated_response(command, *, stdin, stdout, check):
         stdout.write(json.dumps({"sha256": "0" * 64}).encode() + b"\npartial")
@@ -155,29 +146,131 @@ def test_lab_rejects_truncated_transfer_before_archiving(tmp_path, monkeypatch):
     bucket.blob.assert_not_called()
 
 
-def test_restore_pins_each_generation_and_rejects_corruption(tmp_path):
-    from datetime import date
-
-    from data.history import capture, restore
-
+@pytest.fixture
+def staged(tmp_path):
     fixture(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
     day = date(2026, 12, 25)
-    receipt = capture(work, None, tmp_path, "test", day)
+    receipt = capture(work, None, tmp_path, "20261225_abcdef012345", day)
     objects = {}
     for name, entry in receipt["sources"].items():
         entry["generation"] = 42
         objects[entry["object"]] = (tmp_path / f"{name}.csv").read_bytes()
 
     def blob(key, generation=None):
-        if key == "observations/test.json":
+        if key == f"observations/{receipt['observation_id']}.json":
             return Mock(download_as_bytes=lambda: json.dumps(receipt).encode())
         assert generation == 42
         return Mock(download_to_filename=lambda path: Path(path).write_bytes(objects[key]))
 
     bucket = Mock(blob=blob)
-    assert restore(work, bucket, "test", day) == receipt
+    return work, bucket, receipt, objects
+
+
+def test_restore_pins_each_generation_and_rejects_corruption(staged):
+    work, bucket, receipt, objects = staged
+    day = date(2026, 12, 25)
+    assert restore(work, bucket, receipt["observation_id"], day) == receipt
     objects[next(iter(objects))] = b"corrupt"
     with pytest.raises(ValueError, match="digest"):
-        restore(work, bucket, "test", day)
+        restore(work, bucket, receipt["observation_id"], day)
+
+
+def test_restore_rejects_wrong_row_count(staged):
+    work, bucket, receipt, _ = staged
+    receipt["sources"]["listado_pozos"]["rows"] += 1
+    with pytest.raises(ValueError, match="Bronze count mismatch"):
+        restore(work, bucket, receipt["observation_id"], date(2026, 12, 25))
+
+
+def test_stale_observation_cannot_replace_latest(tmp_path, monkeypatch):
+    from data import pipeline
+
+    fixture(tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    previous = work / "previous.json"
+    previous.write_text(
+        json.dumps(
+            {"observed_at": "2026-12-27T12:00:00+00:00", "observation_id": "newer"}
+        )
+    )
+    pointer = work / "latest.json"
+    pointer.write_text(json.dumps({"manifest": str(previous)}))
+    monkeypatch.setattr("data.history.now", lambda: "2026-12-26T12:00:00+00:00")
+    monkeypatch.setattr(
+        pipeline, "transform", Mock(side_effect=AssertionError("Unexpected build"))
+    )
+    with pytest.raises(ValueError, match="Refusing stale observation"):
+        run_pipeline(work, tmp_path)
+    assert json.loads(pointer.read_text())["manifest"] == str(previous)
+
+
+def test_staged_cloud_build_preserves_capture_date(staged, monkeypatch):
+    from types import SimpleNamespace
+
+    from google.cloud import bigquery as bq
+
+    from data import pipeline
+
+    work, bronze, receipt, _ = staged
+    output = Mock()
+    output.name = "demo-features"
+    blobs = {}
+
+    def blob(key):
+        if key not in blobs:
+            blobs[key] = Mock()
+            blobs[key].name = key
+        return blobs[key]
+
+    output.blob.side_effect = blob
+    blob("latest.json").exists.return_value = False
+    client = Mock()
+    client.load_table_from_file.return_value.output_rows = 2
+    types = {
+        "int64": "INTEGER",
+        "float64": "FLOAT",
+        "date32": "DATE",
+        "string": "STRING",
+    }
+    client.get_table.return_value.schema = [
+        bq.SchemaField(name, types[kind]) for name, kind in SPEC["fields"].items()
+    ]
+    client.query.return_value.result.return_value = [(2, date(2024, 2, 29))]
+    client.query.return_value.total_bytes_billed = 0
+    client.extract_table.return_value.destination_uri_file_counts = [1]
+    shard = blob("staging/run/part-0.parquet")
+    shard.size, shard.generation, shard.crc32c = 100, 1, "checksum"
+    output.list_blobs.return_value = [shard]
+    output.copy_blob.return_value = SimpleNamespace(
+        size=100, generation=2, crc32c="checksum"
+    )
+    monkeypatch.setattr(bq, "Client", Mock(return_value=client))
+    monkeypatch.setenv("PROJECT_ID", "demo")
+    transform = Mock(return_value=0)
+    monkeypatch.setattr(pipeline, "transform", transform)
+
+    run = "20261228_123456abcdef"
+    pipeline.build(
+        work,
+        None,
+        "demo",
+        receipt["observation_id"],
+        0,
+        date(2026, 12, 28),
+        run,
+        bronze,
+        output,
+    )
+    for name in COLUMNS:
+        table = pq.read_table(work / f"{name}.parquet")
+        assert set(table["fecha_extraccion"].to_pylist()) == {date(2026, 12, 25)}
+    transform.assert_called_once_with(date(2026, 12, 25), run, "cloud")
+    key = f"v1/{run}/manifest.json"
+    manifest = json.loads(blobs[key].upload_from_string.call_args.args[0])
+    assert manifest["extracted_on"] == "2026-12-25"
+    assert manifest["run"] == run
+    pointer = json.loads(blobs["latest.json"].upload_from_string.call_args.args[0])
+    assert pointer == {"manifest": f"gs://demo-features/{key}"}

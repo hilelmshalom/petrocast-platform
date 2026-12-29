@@ -3,8 +3,10 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime
 from importlib.metadata import distributions
 
@@ -53,9 +55,6 @@ def archive(root, bucket, name, path, sha):
     target = root / key
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.exists():
-        import shutil
-        import tempfile
-
         with tempfile.NamedTemporaryFile(dir=target.parent) as tmp, path.open("rb") as src:
             shutil.copyfileobj(src, tmp)
             tmp.flush()

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -90,10 +91,10 @@ def build(work, source_dir, project, observation, start, day, run, bronze, outpu
         previous = json.loads(Path(path).read_text())
 
     if observation:
-        import re
-
         if not project or not re.fullmatch(r"[0-9]{8}_[a-f0-9]{12}", observation):
             raise ValueError("Expected a staged cloud observation ID")
+        # Staged observations keep their UTC capture date across later builds.
+        day = datetime.strptime(observation[:8], "%Y%m%d").date()
         receipt = restore(work, bronze, observation, day)
     else:
         receipt = capture(work, bronze, source_dir, run, day)
@@ -172,64 +173,9 @@ def build(work, source_dir, project, observation, start, day, run, bronze, outpu
         query_usd_before_free_tier=round(billed / 2**40 * 6.25, 6),
     )
     if project:
-        prefix = f"staging/{run}/"
-        uri = f"gs://{output.name}/{prefix}part-*.parquet"
-        job = client.extract_table(
-            table,
-            uri,
-            job_config=bq.ExtractJobConfig(destination_format="PARQUET", compression="SNAPPY"),
-        )
-        job.result()
-        files = [
-            f"gs://{output.name}/{b.name}"
-            for b in output.list_blobs(prefix=prefix)
-            if b.name.endswith(".parquet") and b.size
-        ]
-        if not files or len(files) != sum(job.destination_uri_file_counts):
-            raise ValueError("Incomplete export")
-        shards = {}
-        for uri in sorted(files):
-            blob = output.blob(uri.removeprefix(f"gs://{output.name}/"))
-            blob.reload()
-            dest = f"v1/{run}/{blob.name.split('/')[-1]}"
-            copied = output.copy_blob(
-                blob, output, dest, if_generation_match=0, if_source_generation_match=blob.generation
-            )
-            if not copied.crc32c or copied.crc32c != blob.crc32c:
-                raise ValueError("Export checksum mismatch")
-            shards[f"gs://{output.name}/{dest}"] = {
-                "generation": copied.generation,
-                "crc32c": copied.crc32c,
-                "size": copied.size,
-            }
-            blob.delete(if_generation_match=blob.generation)
-        prefix = f"v1/{run}/"
-        manifest.update(
-            files=list(shards),
-            shards=shards,
-            table=table,
-            processed_at=now(),
-            seconds=round(time.monotonic() - start, 2),
-        )
-        record = output.blob(prefix + "manifest.json")
-        publish(record, 0, manifest)
-        publish(pointer, generation, {"manifest": f"gs://{output.name}/{record.name}"})
+        publish_cloud(client, table, output, pointer, generation, manifest, start)
     else:
-        out = work / run
-        out.mkdir()
-        db.execute(f"copy features.well_month to '{out}/part-0.parquet' (format parquet)")
-        db.close()
-        shard = out / "part-0.parquet"
-        manifest.update(
-            files=[str(shard)],
-            shards={str(shard): {"sha256": digest(shard)}},
-            processed_at=now(),
-            seconds=round(time.monotonic() - start, 2),
-        )
-        (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        tmp = work / (run + ".json")
-        tmp.write_text(json.dumps({"manifest": str(out / "manifest.json")}))
-        tmp.replace(work / "latest.json")
+        publish_local(db, work, manifest, start)
     return {
         "status": "published",
         "dataset_version": version,
@@ -239,6 +185,81 @@ def build(work, source_dir, project, observation, start, day, run, bronze, outpu
         "rows": count,
         "query_usd_before_free_tier": manifest["query_usd_before_free_tier"],
     }
+
+
+def publish_cloud(client, table, output, pointer, generation, manifest, start):
+    from google.cloud import bigquery as bq
+
+    run = manifest["run"]
+    prefix = f"staging/{run}/"
+    uri = f"gs://{output.name}/{prefix}part-*.parquet"
+    job = client.extract_table(
+        table,
+        uri,
+        job_config=bq.ExtractJobConfig(
+            destination_format="PARQUET", compression="SNAPPY"
+        ),
+    )
+    job.result()
+    files = [
+        f"gs://{output.name}/{b.name}"
+        for b in output.list_blobs(prefix=prefix)
+        if b.name.endswith(".parquet") and b.size
+    ]
+    if not files or len(files) != sum(job.destination_uri_file_counts):
+        raise ValueError("Incomplete export")
+    shards = {}
+    for uri in sorted(files):
+        blob = output.blob(uri.removeprefix(f"gs://{output.name}/"))
+        blob.reload()
+        dest = f"v1/{run}/{blob.name.split('/')[-1]}"
+        copied = output.copy_blob(
+            blob,
+            output,
+            dest,
+            if_generation_match=0,
+            if_source_generation_match=blob.generation,
+        )
+        if not copied.crc32c or copied.crc32c != blob.crc32c:
+            raise ValueError("Export checksum mismatch")
+        shards[f"gs://{output.name}/{dest}"] = {
+            "generation": copied.generation,
+            "crc32c": copied.crc32c,
+            "size": copied.size,
+        }
+        blob.delete(if_generation_match=blob.generation)
+    prefix = f"v1/{run}/"
+    manifest.update(
+        files=list(shards),
+        shards=shards,
+        table=table,
+        processed_at=now(),
+        seconds=round(time.monotonic() - start, 2),
+    )
+    manifest_blob = output.blob(prefix + "manifest.json")
+    publish(manifest_blob, 0, manifest)
+    publish(
+        pointer, generation, {"manifest": f"gs://{output.name}/{manifest_blob.name}"}
+    )
+
+
+def publish_local(db, work, manifest, start):
+    run = manifest["run"]
+    out = work / run
+    out.mkdir()
+    db.execute(f"copy features.well_month to '{out}/part-0.parquet' (format parquet)")
+    db.close()
+    shard = out / "part-0.parquet"
+    manifest.update(
+        files=[str(shard)],
+        shards={str(shard): {"sha256": digest(shard)}},
+        processed_at=now(),
+        seconds=round(time.monotonic() - start, 2),
+    )
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    tmp = work / (run + ".json")
+    tmp.write_text(json.dumps({"manifest": str(out / "manifest.json")}))
+    tmp.replace(work / "latest.json")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,6 @@ import shlex
 import subprocess
 from pathlib import Path
 
-
 HOSTS = {"06": "lab-s004-2", "14": "lab-s004"}
 
 
