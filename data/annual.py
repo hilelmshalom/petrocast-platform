@@ -36,23 +36,34 @@ FIELDS = [
 ]
 
 
-def resolve():
+def check_resource(item):
+    title = re.sub(r"\s*[-–—\x96]\s*", " - ", item["name"].strip())
+    prefix = f"{BASE}/dataset/{PACKAGE_ID}/resource/{RESOURCE_ID}/download/"
+    if (
+        item["id"] != RESOURCE_ID
+        or item["package_id"] != PACKAGE_ID
+        or item["format"].upper() != "CSV"
+        or title.casefold() != TITLE.casefold()
+        or not item["url"].startswith(prefix)
+    ):
+        raise ValueError("Unexpected annual package, format or filing variant")
+
+
+def fetch_annual(path):
     matches = [item for item in catalog_resources() if item["id"] == RESOURCE_ID]
     if len(matches) != 1:
         raise ValueError(
             f"Expected one annual resource {RESOURCE_ID}, found {len(matches)}"
         )
     item = matches[0]
-    title = re.sub(r"\s*[-–—\x96]\s*", " - ", item["name"].strip())
-    prefix = f"{BASE}/dataset/{PACKAGE_ID}/resource/{RESOURCE_ID}/download/"
-    if (
-        item["package_id"] != PACKAGE_ID
-        or item["format"].upper() != "CSV"
-        or title.casefold() != TITLE.casefold()
-        or not item["url"].startswith(prefix)
-    ):
-        raise ValueError("Unexpected annual package, format or filing variant")
-    return item
+    check_resource(item)
+    metadata = download_csv(item["url"], path)
+    # Forward only the catalog fields needed for workstation validation.
+    metadata["resource"] = {
+        key: item.get(key)
+        for key in ("id", "package_id", "format", "name", "url", "size")
+    }
+    return metadata
 
 
 def validate(path):
@@ -68,12 +79,15 @@ def validate(path):
     return count
 
 
-def capture(work, root, bucket=None):
+def capture(work, root, bucket=None, *, fetch=fetch_annual):
     observation = datetime.now(UTC).strftime("%Y%m%d_") + uuid4().hex[:12]
     path = work / "annual.csv"
     try:
-        item = resolve()
-        metadata = download_csv(item["url"], path)
+        metadata = fetch(path)
+        item = metadata.pop("resource")
+        check_resource(item)
+        if metadata["url"] != item["url"]:
+            raise ValueError("Annual download URL differs from catalog")
         observed = now()
         sha = digest(path)
         ref = archive(root, bucket, NAME, path, sha)
@@ -157,21 +171,31 @@ def main():
     parser.add_argument(
         "--replay", metavar="ID", help="Verify a prior capture without fetching CKAN"
     )
+    if Path(__file__).with_name("lab.py").is_file():
+        parser.add_argument(
+            "--lab", action="store_true", help="Download on lab-s004-2 via SSH"
+        )
+    parser.set_defaults(lab=False)
     args = parser.parse_args()
-    if args.dry_run and args.replay:
-        parser.error("--replay requires --local or --project")
-    bucket = (
-        storage.Client(project=args.project).bucket(args.project + "-bronze")
-        if args.project
-        else None
-    )
+    if args.replay and (args.dry_run or args.lab):
+        parser.error("--replay requires --local or --project without --lab")
+    fetch = fetch_annual
+    bucket = None
+    if args.lab:
+        from data import lab
+
+        fetch = lab.fetch_annual
+        if args.project:
+            bucket = lab.bronze_bucket(args.project)
+    elif args.project:
+        bucket = storage.Client(project=args.project).bucket(args.project + "-bronze")
     with TemporaryDirectory() as temp:
         work = Path(temp)
         root = args.local or work / "bronze"
         if args.replay:
             result = replay(work, root, args.replay, bucket)
         else:
-            result = capture(work, root, bucket)
+            result = capture(work, root, bucket, fetch=fetch)
         print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

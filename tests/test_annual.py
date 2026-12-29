@@ -179,3 +179,63 @@ def test_cloud_capture_and_replay_pin_generation(resource, download, tmp_path):
     objects[f"annual/observations/{observation}.json"] = json.dumps(result).encode()
     with pytest.raises(ValueError, match="count"):
         annual.replay(tmp_path, None, observation, bucket)
+
+
+def test_lab_annual_dry_run(resource, capsys, monkeypatch):
+    import hashlib
+
+    from data import lab
+
+    def response(command, *, stdin, stdout, check):
+        assert command[-2] == "lab-s004-2"
+        assert f"{lab.ANNUAL_IMAGE} - annual" in command[-1]
+        assert lab.WEEKLY_IMAGE not in command[-1]
+        payload = csv_bytes()
+        metadata = {
+            "resource": resource,
+            "url": resource["url"],
+            "source_modified_at": None,
+            "etag": "v1",
+        }
+        header = {"sha256": hashlib.sha256(payload).hexdigest(), "metadata": metadata}
+        stdout.write(json.dumps(header).encode() + b"\n" + payload)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Lab dry run must not use cloud credentials or the local catalog")
+
+    monkeypatch.setattr(lab.subprocess, "run", response)
+    monkeypatch.setattr(lab, "bronze_bucket", unexpected)
+    monkeypatch.setattr(annual.storage, "Client", unexpected)
+    monkeypatch.setattr(annual, "catalog_resources", unexpected)
+    monkeypatch.setattr("sys.argv", ["data.annual", "--lab", "--dry-run"])
+    annual.main()
+    entry = json.loads(capsys.readouterr().out)["sources"][annual.NAME]
+    assert entry["rows"] == 1
+    assert entry["resource_id"] == annual.RESOURCE_ID
+    assert entry["url"] == resource["url"]
+
+
+@pytest.mark.parametrize("change", ["resource", "url"])
+def test_lab_rechecks_resource_before_archive(resource, tmp_path, change):
+    metadata = {"resource": resource, "url": resource["url"]}
+    if change == "resource":
+        resource["id"] = "different"
+    else:
+        metadata["url"] = resource["url"] + ".other"
+    with pytest.raises(ValueError, match="variant|URL"):
+        annual.capture(tmp_path, tmp_path, fetch=Mock(return_value=metadata))
+    assert not (tmp_path / "sources").exists()
+
+
+def test_lab_replay_is_rejected_before_ssh(monkeypatch):
+    from data import lab
+
+    fetch = Mock()
+    monkeypatch.setattr(lab, "fetch_annual", fetch)
+    monkeypatch.setattr(
+        "sys.argv", ["data.annual", "--lab", "--local", "work", "--replay", "example"]
+    )
+    with pytest.raises(SystemExit) as exc:
+        annual.main()
+    assert exc.value.code == 2
+    fetch.assert_not_called()
