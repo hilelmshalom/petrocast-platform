@@ -9,7 +9,8 @@ import pyarrow.parquet as pq
 import requests
 
 BASE = "https://datos.energia.gob.ar"
-CATALOG = BASE + "/api/3/action/package_show?id=e348442a-ba5d-4b02-a0fe-c37d72e7af1a"
+PACKAGE_ID = "e348442a-ba5d-4b02-a0fe-c37d72e7af1a"
+CATALOG = BASE + "/api/3/action/package_show?id=" + PACKAGE_ID
 TITLES = {
     "listado_pozos": "Listado de pozos cargados por empresas operadoras",
     "produccion_no_convencional": "Producción de Pozos de Gas y Petróleo No Convencional",
@@ -21,22 +22,29 @@ COLUMNS = {
 }
 
 
-def download(name, path):
+def catalog_resources():
     result = requests.get(CATALOG, timeout=60, allow_redirects=False)
     result.raise_for_status()
     if result.status_code != 200:
         raise ValueError(f"Catalog returned {result.status_code}")
+    return result.json()["result"]["resources"]
+
+
+def download(name, path):
     title = TITLES[name]
     matches = [
         resource
-        for resource in result.json()["result"]["resources"]
+        for resource in catalog_resources()
         if resource["name"].strip().casefold() == title.casefold()
     ]
     if len(matches) != 1:
         raise ValueError(
             f"Expected one catalog resource for {title!r}, found {len(matches)}"
         )
-    url = matches[0]["url"]
+    return download_csv(matches[0]["url"], path)
+
+
+def download_csv(url, path):
     if urlparse(url).netloc != urlparse(BASE).netloc or not url.startswith("https://"):
         raise ValueError("Unexpected source host")
     with requests.get(url, stream=True, timeout=180, allow_redirects=False) as response:

@@ -7,6 +7,6 @@ COPY requirements.txt .
 RUN uv venv --python 3.12 /opt/venv && \
     uv pip install --no-cache --python /opt/venv/bin/python -c requirements.txt \
         google-cloud-storage pyarrow requests
-COPY data/__init__.py data/source.py data/history.py data/stage.py data/
+COPY data/__init__.py data/source.py data/history.py data/stage.py data/annual.py data/
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "data.stage"]

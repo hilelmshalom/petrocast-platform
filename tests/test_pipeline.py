@@ -137,6 +137,8 @@ def test_lab_rejects_truncated_transfer_before_archiving(tmp_path, monkeypatch):
     from data import lab
 
     def truncated_response(command, *, stdin, stdout, check):
+        assert f"{lab.WEEKLY_IMAGE} - listado_pozos" in command[-1]
+        assert lab.ANNUAL_IMAGE not in command[-1]
         stdout.write(json.dumps({"sha256": "0" * 64}).encode() + b"\npartial")
 
     monkeypatch.setattr(lab.subprocess, "run", truncated_response)
